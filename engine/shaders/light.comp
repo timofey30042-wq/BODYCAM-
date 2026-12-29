@@ -1,0 +1,96 @@
+// Освещение: солнце (CSM 4 каскада, PCF), кластерные точечные источники,
+// IBL (зонд GI + префильтрованный куб), SSR, emissive, процедурное небо.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "sky.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+float shadowSample(vec3 wpos) {
+    float dist = length(wpos - uFrame.cam.cameraPos.xyz);
+    int cascade = 3;
+    for (int i = 0; i < 4; i++) { if (dist < uFrame.cam.cascadeDepths[i]) { cascade = i; break; } }
+    vec4 sc = uFrame.cam.shadowVP[cascade] * vec4(wpos, 1.0);
+    vec3 uvz = sc.xyz / sc.w;
+    uvz = uvz * 0.5 + 0.5;
+    if (any(lessThan(uvz.xy, vec2(0.002))) || any(greaterThan(uvz.xy, vec2(0.998)))) return 1.0;
+    float bias = 0.0006 / (float(cascade) + 1.0);
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        sum += texture(uShadow, vec4(uvz.xy + vec2(x, y) * (1.4 / (2048.0 / float(cascade + 1))), float(cascade), uvz.z - bias));
+    }
+    return sum / 9.0;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(uFrame.cam.resolution.xy);
+    if (any(greaterThanEqual(p, dim))) return;
+    float depth = texelFetch(uSampled[SP_DEPTH], p, 0).x;
+    vec2 uv = (vec2(p) + 0.5) * uFrame.cam.resolution.zw;
+    vec4 ndc = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 wpos4 = uFrame.cam.invViewProj * ndc;
+    vec3 wpos = wpos4.xyz / wpos4.w;
+    vec3 V = normalize(uFrame.cam.cameraPos.xyz - wpos);
+
+    vec3 sunDir = normalize(uFrame.cam.sunDir.xyz);
+    float night = 1.0 - clamp(uFrame.cam.sunDir.w * 2.5, 0.0, 1.0);
+
+    // --- небо (нет геометрии) ---
+    if (depth > 0.99999) {
+        vec3 dir = normalize(wpos - uFrame.cam.cameraPos.xyz);
+        vec3 sky = skyColor(dir, sunDir, uFrame.cam.sunColor.rgb * uFrame.cam.sunDir.w, night);
+        imageStore(uImgF[SI_HDR], p, vec4(sky, 1.0));
+        return;
+    }
+    vec4 g0 = imageLoad(uImgF[SI_G0], p);
+    vec4 g1 = imageLoad(uImgU8[SI_G1], p);
+    vec4 g3 = imageLoad(uImgU8[SI_G3], p);
+    vec3 N = normalize(g0.xyz);
+    vec3 albedo = g1.rgb;
+    float rough = g0.w, metal = g1.a, ao = g3.a;
+
+    // --- солнце ---
+    float sh = shadowSample(wpos);
+    vec3 sunRadiance = uFrame.cam.sunColor.rgb * uFrame.cam.sunDir.w;
+    vec3 color = shadeSurface(N, V, sunDir, albedo, rough, metal, sunRadiance * sh, vec3(0.0), 1.0);
+
+    // --- точечные источники (кластеры) ---
+    vec2 tiles = ceil(vec2(dim) / 16.0);
+    ivec2 tile = clamp(ivec2(gl_GlobalInvocationID.xy / 16), ivec2(0), ivec2(tiles) - 1);
+    uint tileIdx = uint(tile.y) * uint(tiles.x) + uint(tile.x);
+    uint cnt = su(SB_CLUSTERS, tileIdx * 32u);
+    for (uint i = 0; i < cnt && i < 31u; i++) {
+        uint l = su(SB_CLUSTERS, tileIdx * 32u + 1u + i);
+        vec3 lpos = sv3(SB_LIGHTS, 4 + l * LIGHT_STRIDE);
+        vec3 lcol = sv3(SB_LIGHTS, 4 + l * LIGHT_STRIDE + 12);
+        float range = sf(SB_LIGHTS, 4 + l * LIGHT_STRIDE + 16);
+        float typ = sf(SB_LIGHTS, 4 + l * LIGHT_STRIDE + 12);
+        vec3 L = lpos - wpos;
+        float d = length(L); L /= max(d, 1e-4);
+        float att = clamp(1.0 - d / range, 0.0, 1.0);
+        att *= att;
+        color += shadeSurface(N, V, L, albedo, rough, metal, lcol * att, vec3(0.0), 1.0);
+    }
+
+    // --- IBL: зонд GI + префильтрованный куб ---
+    vec3 irr = texture(uIrradiance, wpos / 64.0 + 0.5).rgb;   // сетка зондов нормирована в шейдере CPU
+    vec3 ambient = irr * uFrame.cam.sunColor.w * (0.35 + 0.65 * ao);
+    vec3 R = reflect(-V, N);
+    float mip = rough * 6.0;
+    vec3 envSpec = textureLod(uEnv, R, mip).rgb;
+    vec2 brdf = texture(uBrdfLut, vec2(max(dot(N, V), 0.0), rough)).rg;
+    vec3 f0 = mix(vec3(0.04), albedo, metal);
+    vec3 specIBL = envSpec * (f0 * brdf.x + f0.yyy * 0.04 * brdf.y + vec3(brdf.y) * 0.05);
+    // SSR
+    vec4 ssr = imageLoad(uImgF[SI_SSR], p);
+    specIBL = mix(specIBL, ssr.rgb, ssr.a);
+    color += specIBL * (0.25 + 0.75 * ao) + ambient;
+
+    // emissive
+    color += g3.rgb * 2.0;
+
+    imageStore(uImgF[SI_HDR], p, vec4(color, 1.0));
+}

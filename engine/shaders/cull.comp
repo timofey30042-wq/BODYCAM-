@@ -1,0 +1,59 @@
+// GPU-фрустум + окклюзия (HiZ) кулинг инстансов, сборка indirect-команд.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+// SB_CULLINFO (18): [0] numInstances, [1] numMeshes, [2] размер экрана hiz, [3] каскад-маска
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint numInst = su(SB_CULLINFO, 0);
+    uint numMeshes = su(SB_CULLINFO, 4);
+    if (i < numMeshes) {
+        // сброс счётчиков instanceCount в draw-командах (первый subgroup)
+        SB[SB_DRAWS].data[4 + i * 5 + 1] = 0u;
+        SB[SB_VISIBLE].data[i * MAX_PER_MESH + 0u] = 0u; // не нужно, но region обнуляется ниже по InstanceIndex
+    }
+    if (i >= numInst) return;
+    mat4 tr = instanceTransform(i);
+    uint mesh = instanceMesh(i);
+    uint mi = mesh * MESH_STRIDE;
+    vec3 center = sv3(SB_MESHES, mi + 16);
+    float radius = sf(SB_MESHES, mi + 28);
+    vec3 wc = (tr * vec4(center, 1.0)).xyz;
+    // масштаб по столбцам
+    float sx = length(vec3(tr[0][0], tr[0][1], tr[0][2]));
+    float sy = length(vec3(tr[1][0], tr[1][1], tr[1][2]));
+    float sz = length(vec3(tr[2][0], tr[2][1], tr[2][2]));
+    float r = radius * max(max(sx, sy), sz);
+    // фрустум
+    mat4 vp = uFrame.cam.viewProj;
+    bool vis = true;
+    vec4 planes[6];
+    planes[0] = vp[3] + vp[0]; planes[1] = vp[3] - vp[0];
+    planes[2] = vp[3] + vp[1]; planes[3] = vp[3] - vp[1];
+    planes[4] = vp[3] + vp[2]; planes[5] = vp[3] - vp[2];
+    for (int k = 0; k < 6; k++) {
+        vec4 pl = planes[k];
+        float plen = length(pl.xyz);
+        if (dot(pl.xyz, wc) + pl.w < -r * plen) { vis = false; break; }
+    }
+    if (vis) {
+        // окклюзия по HiZ (прошлый кадр): проекция центра
+        vec4 ndc = vp * vec4(wc, 1.0);
+        if (ndc.w > 0.0) {
+            vec2 sc = (ndc.xy / ndc.w) * 0.5 + 0.5;
+            ivec2 dim = imageSize(uImgR32F[0]);
+            vec2 uv = sc;
+            float lod = clamp(floor(log2(max(r * 2.0 * dim.y, 1.0))), 0.0, 5.0);
+            float sceneDepth = textureLod(uSampled[SP_HIZ], uv, lod).x;
+            float objDepth = ndc.z / ndc.w * 0.5 + 0.5;    // reverse depth: больше = ближе
+            if (sceneDepth < objDepth - r * 0.0005) vis = false;
+        }
+    }
+    if (vis) {
+        uint slot = atomicAdd(SB[SB_DRAWS].data[4 + mesh * 5 + 1], 1u);
+        if (slot < MAX_PER_MESH) SB[SB_VISIBLE].data[mesh * MAX_PER_MESH + slot] = i;
+    }
+}

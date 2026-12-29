@@ -1,0 +1,39 @@
+// BRDF LUT для IBL (интегрирование GGX по БСтрасс).
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+float rad2(float d) { return d * 0.0174532925; }
+float G_SmithL(float NoV, float a) { float a2 = a * a; return NoV + sqrt(NoV * (NoV - NoV * a2) + a2); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(128, 128);
+    if (any(greaterThanEqual(p, dim))) return;
+    float NoV = (float(p.x) + 0.5) / 128.0;
+    float rough = (float(p.y) + 0.5) / 128.0;
+    NoV = max(NoV, 1e-4);
+    float a = rough * rough;
+    vec3 V = vec3(sqrt(1.0 - NoV * NoV), 0.0, NoV);
+    vec2 ab = vec2(0.0);
+    const int N = 64;
+    for (int i = 0; i < N; i++) {
+        uint s = uint(i) * 7919u + uint(p.x) * 31u;
+        float u1 = pcgf(s), u2 = pcgf(s + 1);
+        float phi = 2.0 * 3.14159265 * u1;
+        float cosT = sqrt((1.0 - u2) / (1.0 + (a * a - 1.0) * u2));
+        float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
+        vec3 H = vec3(sinT * cos(phi), sinT * sin(phi), cosT);
+        vec3 L = reflect(-V, H);
+        float NoL = max(L.z, 0.0), NoH = max(H.z, 0.0), VoH = max(dot(V, H), 0.0);
+        if (NoL > 0.0) {
+            float G = G_SmithL(NoV, a) * G_SmithL(NoL, a);
+            float Gv = G * VoH / (NoH * NoV);
+            float Fc = pow(1.0 - VoH, 5.0);
+            ab += vec2((1.0 - Fc) * Gv, Fc * Gv);
+        }
+    }
+    ab /= float(N);
+    imageStore(uImgF[0], p, vec4(ab, 0.0, 0.0));
+}

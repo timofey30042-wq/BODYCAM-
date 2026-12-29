@@ -1,0 +1,20 @@
+// HiZ-пирамида глубины для GPU-окклюзии. Запускается на каждый mip.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+// uPC.pc.x = mip уровень (источник = предыдущий, приёмник = uImgR32F слот mip-1? используем SI_AUX...)
+// Для простоты CPU копирует depth в R32F-изображение (SI_AUX), потом каждый запуск строит следующий уровень.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = imageSize(uImgR32F[0]);
+    if (any(greaterThanEqual(p, dim))) return;
+    float d0 = imageLoad(uImgR32F[0], p * 2).x;
+    float d1 = imageLoad(uImgR32F[0], p * 2 + ivec2(1, 0)).x;
+    float d2 = imageLoad(uImgR32F[0], p * 2 + ivec2(0, 1)).x;
+    float d3 = imageLoad(uImgR32F[0], p * 2 + ivec2(1, 1)).x;
+    // обратная глубина: минимум = самое дальнее
+    imageStore(uImgR32F[0], p, vec4(min(min(d0, d1), min(d2, d3)), 0, 0, 0));
+}

@@ -1,0 +1,61 @@
+// SSAO: полусферный ray-march по глубине + размытие (запуск 1 = расчёт, 2 = blur).
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(push_constant) uniform PC { uvec2 pc; } uPC;
+layout(local_size_x = 8, local_size_y = 8) in;
+
+float linD(float d) { return linearDepth(d, 0.05, uFrame.cam.misc.z); }
+vec3 posAt(ivec2 p, float d) {
+    vec2 uv = (vec2(p) + 0.5) * uFrame.cam.resolution.zw;
+    vec4 w = uFrame.cam.invViewProj * vec4(uv * 2.0 - 1.0, d, 1.0);
+    return w.xyz / w.w;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(uFrame.cam.resolution.xy);
+    if (any(greaterThanEqual(p, dim))) return;
+    if (uPC.pc.x == 0) {
+        float depth = texelFetch(uSampled[SP_DEPTH], p, 0).x;
+        if (depth > 0.99999) { imageStore(uImgR8[0], p, vec4(1.0)); return; }
+        vec3 P = posAt(p, depth);
+        vec3 N = normalize(imageLoad(uImgF[SI_G0], p).xyz);
+        float radius = clamp(1.2 / max(linD(depth) * 0.2, 1.0), 0.25, 1.5);
+        float occ = 0.0;
+        const int SAMPLES = 12;
+        uint seed = uint(p.x) * 1973u + uint(p.y) * 9277u + uint(uFrame.cam.resolution.w) * 26699u;
+        for (int i = 0; i < SAMPLES; i++) {
+            vec3 h = hash3(seed + uint(i) * 17u);
+            vec3 dir = normalize(h * 2.0 - 1.0);
+            if (dot(dir, N) < 0.0) dir = -dir;
+            float r = radius * (0.35 + 0.65 * h.z);
+            vec3 q = P + dir * r;
+            vec4 ndc = uFrame.cam.viewProj * vec4(q, 1.0);
+            vec2 suv = (ndc.xy / ndc.w) * 0.5 + 0.5;
+            if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) continue;
+            float sd = texture(uSampled[SP_DEPTH], suv).x;
+            vec3 S = posAt(ivec2(suv * vec2(dim)), sd);
+            float dz = S.z - q.z;   // вдоль взгляда
+            if (dz > 0.02 && dz < radius * 2.0) occ += clamp(1.0 - dz / (radius * 2.0), 0.0, 1.0);
+        }
+        float ao = clamp(1.0 - occ / float(SAMPLES) * 1.35, 0.0, 1.0);
+        imageStore(uImgR8[0], p, vec4(ao));
+    } else {
+        // билатеральное размытие 3x3 с сохранением краёв
+        float c = imageLoad(uImgR8[0], p).x;
+        float sum = c, wsum = 1.0;
+        float cd = texelFetch(uSampled[SP_DEPTH], p, 0).x;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            ivec2 q = clamp(p + ivec2(x, y) * 2, ivec2(0), dim - 1);
+            float v = imageLoad(uImgR8[0], q).x;
+            float dq = texelFetch(uSampled[SP_DEPTH], q, 0).x;
+            float w = exp(-abs(dq - cd) * 400.0);
+            sum += v * w; wsum += w;
+        }
+        imageStore(uImgR8[0], p, vec4(sum / wsum));
+    }
+}

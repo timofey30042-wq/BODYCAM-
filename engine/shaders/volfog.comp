@@ -1,0 +1,45 @@
+// Объёмный туман: фроксели (расчёт рассеяния с тенями от солнца и точечных источников).
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+// сетка 64x32x32 фрокселей покрывает 80x40x80 метров вокруг игрока
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 dim = ivec3(64, 32, 32);
+    if (any(greaterThanEqual(p, dim))) return;
+    vec3 camPos = uFrame.cam.cameraPos.xyz;
+    // центр сетки на игроке
+    vec3 worldMin = camPos - vec3(40.0, 4.0, 40.0);
+    vec3 cellSize = vec3(80.0 / 64.0, 24.0 / 32.0, 80.0 / 32.0);
+    vec3 world = worldMin + (vec3(p) + 0.5) * cellSize;
+    float heightFall = exp(-max(world.y - uFrame.cam.fog.y, 0.0) * 0.35);
+    float density = uFrame.cam.fog.x * heightFall;
+    // тень от солнца
+    float dist = length(world - camPos);
+    int cascade = 3;
+    for (int i = 0; i < 4; i++) { if (dist < uFrame.cam.cascadeDepths[i]) { cascade = i; break; } }
+    vec4 sc = uFrame.cam.shadowVP[cascade] * vec4(world, 1.0);
+    vec3 uvz = sc.xyz / sc.w * 0.5 + 0.5;
+    float sh = 1.0;
+    if (all(greaterThan(uvz.xy, vec2(0.01))) && all(lessThan(uvz.xy, vec2(0.99)))) {
+        sh = texture(uShadow, vec4(uvz.xy, float(cascade), uvz.z - 0.001));
+    }
+    vec3 sunCol = uFrame.cam.sunColor.rgb * uFrame.cam.sunDir.w;
+    vec3 skyCol = mix(vec3(0.5, 0.6, 0.8), vec3(0.05, 0.06, 0.09), 1.0 - clamp(uFrame.cam.sunDir.w, 0.0, 1.0));
+    vec3 scatter = sunCol * sh * 0.12 + skyCol * 0.05;
+    // точечные источники (до 8 ближайших по простому перебору всех)
+    uint numLights = su(SB_LIGHTS, 0);
+    for (uint l = 0; l < numLights && l < 32u; l++) {
+        vec3 lpos = sv3(SB_LIGHTS, 4 + l * LIGHT_STRIDE);
+        vec3 lcol = sv3(SB_LIGHTS, 4 + l * LIGHT_STRIDE + 12);
+        float range = sf(SB_LIGHTS, 4 + l * LIGHT_STRIDE + 16);
+        float d = distance(lpos, world);
+        if (d < range) scatter += lcol * pow(clamp(1.0 - d / range, 0.0, 1.0), 2.0) * 0.4;
+    }
+    vec4 prev = imageLoad(uVolImg, p);
+    vec4 cur = vec4(scatter * density, density);
+    imageStore(uVolImg, p, mix(cur, prev, 0.72));   // временное сглаживание
+}

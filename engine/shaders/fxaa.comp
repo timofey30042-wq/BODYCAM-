@@ -1,0 +1,28 @@
+// SMAA-подобное устранение лесенок (luma-edge AA, 1 проход).
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(uFrame.cam.resolution.xy);
+    if (any(greaterThanEqual(p, dim))) return;
+    vec3 c = texelFetch(uSampled[SP_PREVHDR], p, 0).rgb;
+    float lC = luma(c);
+    float lN = luma(texelFetch(uSampled[SP_PREVHDR], clamp(p + ivec2(0, -1), ivec2(0), dim - 1), 0).rgb);
+    float lS = luma(texelFetch(uSampled[SP_PREVHDR], clamp(p + ivec2(0, 1), ivec2(0), dim - 1), 0).rgb);
+    float lE = luma(texelFetch(uSampled[SP_PREVHDR], clamp(p + ivec2(1, 0), ivec2(0), dim - 1), 0).rgb);
+    float lW = luma(texelFetch(uSampled[SP_PREVHDR], clamp(p + ivec2(-1, 0), ivec2(0), dim - 1), 0).rgb);
+    float range = max(max(abs(lC - lN), abs(lC - lS)), max(abs(lC - lE), abs(lC - lW)));
+    if (range > 0.12) {
+        vec2 dir = vec2(0.0);
+        if (abs(lN - lS) > abs(lE - lW)) dir = vec2(0, lN > lS ? -1.0 : 1.0);
+        else dir = vec2(lE > lW ? 1.0 : -1.0, 0);
+        vec3 a = texture(uSampled[SP_PREVHDR], (vec2(p) + 0.5 + dir * 0.5) * uFrame.cam.resolution.zw).rgb;
+        vec3 b = texture(uSampled[SP_PREVHDR], (vec2(p) + 0.5 - dir * 0.5) * uFrame.cam.resolution.zw).rgb;
+        c = (a + b) * 0.5;
+    }
+    imageStore(uImgU8[2], p, vec4(c, 1.0));
+}

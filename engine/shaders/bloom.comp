@@ -1,0 +1,31 @@
+// Bloom: цепочка даунсэмплинга через мипы (источник: AUX/HDR).
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(push_constant) uniform PC { uvec2 pc; } uPC;
+layout(local_size_x = 8, local_size_y = 8) in;
+// pass 0: из AUX (SP_PREVHDR) с порогом -> слот 4 (mip1); pass 1..4: textureLod(SP_BLOOM, p-1) -> слот 4+p
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(uFrame.cam.resolution.xy);
+    int pass = int(uPC.pc.x);
+    ivec2 dstDim = ivec2(dim) >> (pass + 1);
+    if (any(greaterThanEqual(p, dstDim))) return;
+    vec3 c;
+    if (pass == 0) {
+        ivec2 sp = p * 2;
+        c = vec3(0);
+        for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++)
+            c += texelFetch(uSampled[SP_PREVHDR], min(sp + ivec2(x, y), dim - 1), 0).rgb;
+        c *= 0.25;
+        float l = luma(c);
+        c *= max(l - 0.9, 0.0) / max(l, 1e-4);
+    } else {
+        vec2 uv = (vec2(p) + 0.5) / vec2(dstDim);
+        c = textureLod(uSampled[SP_BLOOM], uv, float(pass - 1)).rgb;
+        c *= 0.55;
+    }
+    imageStore(uImgF[4 + pass], p, vec4(c, 1.0));
+}

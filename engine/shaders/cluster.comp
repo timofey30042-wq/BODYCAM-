@@ -1,0 +1,32 @@
+// Кластерный кулинг источников света: сетка тайлов 16x16 по экрану, Z-диапазон по свету.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+// SB_CLUSTERS: тайлы: [tileY * tilesX + tileX] * 32 (uint): [0] = счётчик, [1..] индексы источников
+void main() {
+    ivec2 tile = ivec2(gl_WorkGroupID.xy);
+    ivec2 tiles = ivec2(gl_NumWorkGroups.xy);
+    uint tileIdx = uint(tile.y) * uint(tiles.x) + uint(tile.x);
+    uint base = tileIdx * 32u;
+    if (gl_LocalInvocationIndex == 0u) SB[SB_CLUSTERS].data[base] = 0u;
+    barrier();
+    uint numLights = su(SB_LIGHTS, 0);
+    // Z-диапазон тайла по глубине тайла (грубая оценка через min/max глубины экрана пропущена:
+    // используем плоскости тайла и радиус света)
+    vec2 px = (vec2(tile) + gl_LocalInvocationID.xy * 0.0) * 16.0;  // левый верх тайла
+    for (uint l = gl_LocalInvocationIndex; l < numLights; l += 256u) {
+        vec3 pos = sv3(SB_LIGHTS, 4 + l * LIGHT_STRIDE);
+        float range = sf(SB_LIGHTS, 4 + l * LIGHT_STRIDE + 12);
+        vec4 ndc = uFrame.cam.viewProj * vec4(pos, 1.0);
+        if (ndc.w <= 0.0) continue;
+        vec2 sc = ndc.xy / ndc.w * 0.5 + 0.5;
+        ivec2 t0 = ivec2(floor((sc - vec2(range / max(ndc.w, 0.1)) * vec2(0.75, 1.2)) * vec2(tiles)));
+        ivec2 t1 = ivec2(ceil((sc + vec2(range / max(ndc.w, 0.1)) * vec2(0.75, 1.2)) * vec2(tiles)));
+        if (tile.x < t0.x || tile.x > t1.x || tile.y < t0.y || tile.y > t1.y) continue;
+        uint cnt = atomicAdd(SB[SB_CLUSTERS].data[base], 1u);
+        if (cnt < 31u) SB[SB_CLUSTERS].data[base + 1 + cnt] = l;
+    }
+}

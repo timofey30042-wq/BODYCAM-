@@ -1,0 +1,83 @@
+// Симуляция частиц на GPU: гравитация/ветер (curl-шум), столкновения с воксельной сеткой.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+const int POOL = 32768;
+float fbm(vec3 p, int o) {
+    float a = 0.5, s = 0; vec3 q = p;
+    for (int i = 0; i < o; i++) { s += a * sin(q.x * 1.3) * cos(q.y * 1.7) * sin(q.z * 1.1); q = q * 2.1 + 3.1; a *= 0.5; }
+    return s;
+}
+vec3 curl(vec3 p) {
+    float e = 0.1;
+    float n1 = fbm(p + vec3(e, 0, 0), 2), n2 = fbm(p - vec3(e, 0, 0), 2);
+    float n3 = fbm(p + vec3(0, e, 0), 2), n4 = fbm(p - vec3(0, e, 0), 2);
+    float n5 = fbm(p + vec3(0, 0, e), 2), n6 = fbm(p - vec3(0, 0, e), 2);
+    return normalize(vec3(n3 - n4 - (n5 - n6), n5 - n6 - (n1 - n2), n1 - n2 - (n3 - n4)) + 1e-5);
+}
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= POOL) return;
+    uint o = i * PART_STRIDE;
+    vec3 pos = sv3(SB_PARTICLES, o);
+    float kind = sf(SB_PARTICLES, o + 12);
+    vec3 vel = sv3(SB_PARTICLES, o + 16);
+    float size = sf(SB_PARTICLES, o + 28);
+    float age = sf(SB_PARTICLES, o + 32);
+    float life = sf(SB_PARTICLES, o + 36);
+    float dt = uFrame.cam.misc.w * 0.016;
+    if (age >= life || size <= 0.0) return;
+    age += dt;
+    // поведение по типу: 0 пыль, 1 дым, 2 искры, 3 обломки, 4 кровь-туман, 5 дождь, 6 брызги
+    vec3 wind = vec3(uFrame.cam.fog.w * 1.2, 0.0, 0.3);
+    if (kind < 0.5) {          // пыль в лучах света
+        vel += curl(pos * 0.4 + uFrame.cam.cameraPos.w * 0.05) * 0.12 * dt * 60.0;
+        vel *= 0.98;
+    } else if (kind < 1.5) {   // дым: поднимается, расширяется
+        vel.y += 0.5 * dt;
+        vel += curl(pos * 0.2) * 0.4 * dt * 60.0;
+        vel *= 0.97; size += dt * 0.9;
+    } else if (kind < 2.5) {   // искры: гравитация, гашение
+        vel.y -= 6.0 * dt; vel *= 0.995;
+    } else if (kind < 3.5) {   // обломки: гравитация + отскоки
+        vel.y -= 9.0 * dt;
+    } else if (kind < 4.5) {   // туман крови: замедляется
+        vel *= pow(0.02, dt);
+        vel.y -= 1.5 * dt;
+    } else if (kind < 5.5) {   // дождь
+        vel = vec3(wind.x * 1.6, -14.0, wind.z * 0.8);
+    } else {                   // брызги
+        vel.y -= 12.0 * dt;
+    }
+    pos += vel * dt;
+    // столкновение с миром (воксельная сетка)
+    float solid = texture(uVoxel, pos / 128.0 + 0.5).x;   // сетка 128 м, центр на 0
+    if (solid > 0.5) {
+        if (kind > 4.5 && kind < 5.5) {
+            // капля дождя: брызги вверх и умирание
+            size = 0.0;
+        } else if (kind > 2.5 && kind < 4.5) {
+            vel = reflect(vel, vec3(0, 1, 0)) * 0.35;
+            vel *= 0.6;
+            pos.y += 0.02;
+        } else if (kind > 1.5 && kind < 2.5) {
+            size = 0.0;
+        } else {
+            vel *= 0.5; vel.y += 0.3;
+        }
+    }
+    if (pos.y < -0.5 && kind > 0.5 && kind < 1.5) size = 0.0;
+    if (kind > 4.5 && kind < 5.5 && pos.y < 0.0) { pos.y += 20.0; pos.xz = uFrame.cam.cameraPos.xz + (hash3(uint(i)).xz - 0.5) * 40.0; }
+    // запись обратно
+    SB[SB_PARTICLES].data[(o + 0) >> 2] = floatBitsToUint(pos.x);
+    SB[SB_PARTICLES].data[(o + 4) >> 2] = floatBitsToUint(pos.y);
+    SB[SB_PARTICLES].data[(o + 8) >> 2] = floatBitsToUint(pos.z);
+    SB[SB_PARTICLES].data[(o + 16) >> 2] = floatBitsToUint(vel.x);
+    SB[SB_PARTICLES].data[(o + 20) >> 2] = floatBitsToUint(vel.y);
+    SB[SB_PARTICLES].data[(o + 24) >> 2] = floatBitsToUint(vel.z);
+    SB[SB_PARTICLES].data[(o + 28) >> 2] = floatBitsToUint(size);
+    SB[SB_PARTICLES].data[(o + 32) >> 2] = floatBitsToUint(age);
+}

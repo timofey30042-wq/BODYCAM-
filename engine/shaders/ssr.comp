@@ -1,0 +1,56 @@
+// SSR: марширование по экрану с бинарным уточнением, отдача из прошлого HDR.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+vec3 posAt(vec2 uv, float d) {
+    vec4 w = uFrame.cam.invViewProj * vec4(uv * 2.0 - 1.0, d, 1.0);
+    return w.xyz / w.w;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(uFrame.cam.resolution.xy);
+    if (any(greaterThanEqual(p, dim))) return;
+    float depth = texelFetch(uSampled[SP_DEPTH], p, 0).x;
+    vec2 uv = (vec2(p) + 0.5) * uFrame.cam.resolution.zw;
+    vec4 g0 = imageLoad(uImgF[SI_G0], p);
+    float rough = g0.w;
+    vec3 N = normalize(g0.xyz);
+    float conf = 0.0;
+    vec3 col = vec3(0.0);
+    if (depth < 0.99999 && rough < 0.55) {
+        vec3 P = posAt(uv, depth);
+        vec3 V = normalize(P - uFrame.cam.cameraPos.xyz);
+        vec3 R = reflect(V, N);
+        if (R.z < 0.0 && P.y > 0.05) {  // смотрим вверх от поверхности
+            vec4 rN = uFrame.cam.viewProj * vec4(P + R * 0.4, 1.0);
+            vec2 dir = normalize((rN.xy / rN.w * 0.5 + 0.5 - uv));
+            if (length(dir) > 1e-4) {
+                float stepLen = 2.5 / 24.0;
+                vec2 suv = uv;
+                float prevZ = 0.0, hit = 0.0;
+                vec2 hitUv = suv;
+                for (int i = 0; i < 24; i++) {
+                    suv += dir * stepLen * (1.0 + float(i) * 0.12);
+                    if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) break;
+                    float sd = texture(uSampled[SP_DEPTH], suv).x;
+                    vec3 S = posAt(suv, sd);
+                    vec3 rayP = P + R * length(S - P);
+                    float diff = rayP.y - S.y;
+                    if (diff < 0.0 && abs(diff) < 0.5) { hitUv = suv; hit = 1.0; break; }
+                }
+                if (hit > 0.0) {
+                    vec3 hitCol = texelFetch(uSampled[SP_PREVHDR], ivec2(hitUv * vec2(dim)), 0).rgb;
+                    float edgeFade = (1.0 - smoothstep(0.85, 1.0, max(abs(hitUv.x - 0.5), abs(hitUv.y - 0.5)) * 2.0));
+                    conf = (1.0 - rough) * edgeFade;
+                    col = hitCol;
+                }
+            }
+        }
+    }
+    imageStore(uImgF[SI_SSR], p, vec4(col, conf));
+}

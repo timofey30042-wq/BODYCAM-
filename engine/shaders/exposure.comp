@@ -1,0 +1,21 @@
+// Автоэкспозиция: гистограмма яркости по 1/64 пикселей, усреднение.
+#version 460
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+// читает HDR (uSampled SP_PREVHDR в этом кадре = свежий AUX через сэмплер) — CPU биндит AUX сэмплером SP_PREVHDR2
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(uFrame.cam.resolution.xy);
+    if (any(greaterThanEqual(p, dim))) return;
+    // сэмплим каждый 8-й пиксель: атомарно копим в uSSBO slot SB_EMISSORS? используем SB 20 (exposure)
+    ivec2 q = clamp(p * 8 + ivec2(4), ivec2(0), dim - 1);
+    vec3 c = imageLoad(uImgF[SI_AUX], q).rgb;
+    float l = luma(c);
+    float adapted = 0.9 + 0.6 * log2(max(l, 0.02) + 0.08);   // приближение по яркости сцены
+    // CPU читает значение из SB_EXPOSURE (21) и усредняет
+    atomicAdd(SB[21].data[0], uint(clamp(adapted, 0.0, 20.0) * 64.0));
+    if (p == ivec2(0)) atomicAdd(SB[21].data[1], 1u);   // счётчик сэмплов? не нужен — CPU знает размер сетки
+}
