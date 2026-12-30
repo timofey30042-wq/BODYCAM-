@@ -17,3 +17,8 @@ engine/build/
 /tmp/
 /core
 /build/core
+build/shaders/
+build/BodycamUltra.pdb
+build/BodycamUltra_repo.bundle
+*.pdb
+*.bundle
