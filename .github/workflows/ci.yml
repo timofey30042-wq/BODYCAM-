@@ -25,7 +25,7 @@ jobs:
       - name: Сборка движка и шейдеров
         run: |
           export GLSLANG=/usr/bin/glslangValidator
-          bash source/build_linux.sh
+          bash engine/build.sh
 
       - name: Smoke-тесты (геометрия, физика, анимация, IK)
         run: |

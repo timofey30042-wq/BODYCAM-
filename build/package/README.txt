@@ -59,7 +59,7 @@ Bodycam-хоррор/шутер от первого лица в визуальн
   Alt+Enter   — полноэкранный режим
   Колесо      — смена оружия
 
-СБОРКА ИСХОДНИКОВ (папка source/)
+СБОРКА ИСХОДНИКОВ (папка engine/)
 ---------------------------------
   • Windows (MSVC 2022):  cmake -B build -A x64 && cmake --build build --release
                           (или build.bat)
@@ -67,7 +67,7 @@ Bodycam-хоррор/шутер от первого лица в визуальн
   • Шейдеры: build.bat компилирует engine/shaders/*.vert|frag|comp
     в build/shaders/*.spv через glslang из Vulkan SDK.
   • Linux headless-тест:  ./build_linux.sh  (g++ + Vulkan-Headers)
-  • Пак ассетов пересобирается скриптом: python3 source/tools/pack.py
+  • Пак ассетов пересобирается скриптом: python3 scripts/pack.py
     <ChestCam.html> <выходная папка>
 
 ТЕХНИЧЕСКИЕ ЧЕСТНОСТИ
