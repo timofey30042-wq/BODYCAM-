@@ -1,6 +1,8 @@
 // BODYCAM ULTRA — платформенный слой Windows: окно (Win32), сырой ввод
 // (WM_INPUT), время, запуск игры. Компилируется в самостоятельный .exe.
 #include "game.h"
+#include <fstream>
+#include <iomanip>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
@@ -11,15 +13,17 @@ static LARGE_INTEGER s_qpcFreq;
 static HWND s_hwnd = nullptr;
 static bool s_running = true;
 static int s_w = 1280, s_h = 720;
+static InputState g_input;   // общий: наполняется в WndProc, читается в игровом цикле
+static bool s_vkReady = false;   // Vulkan инициализирован?
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Game& g = g_game;
-    static InputState input;
+    InputState& input = g_input;
     switch (msg) {
         case WM_DESTROY: s_running = false; PostQuitMessage(0); return 0;
         case WM_SIZE:
             s_w = LOWORD(lp); s_h = HIWORD(lp);
-            if (s_w > 0 && s_h > 0) g_vk.recreateSwapchain(s_w, s_h);
+            if (s_w > 0 && s_h > 0 && s_vkReady) g_vk.recreateSwapchain(s_w, s_h);  // WM_SIZE приходит и при создании окна — до init Vulkan
             return 0;
         case WM_INPUT: {
             UINT sz = sizeof(RAWINPUT);
@@ -71,7 +75,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace bv
 
+// SEH-фильтр: пишет код краша в bodycam.log и показывает окно
+static LONG WINAPI dumpCrash(EXCEPTION_POINTERS* ep) {
+    char buf[256];
+    snprintf(buf, sizeof buf, "КРАШ: исключение 0x%08lX — подробности в bodycam.log", (unsigned long)ep->ExceptionRecord->ExceptionCode);
+    std::ofstream f(bv::g_appDir + "/bodycam.log", std::ios::app);
+    f << "[CRASH] исключение 0x" << std::hex << ep->ExceptionRecord->ExceptionCode << "\n";
+    if (ep->ContextRecord) f << "[CRASH] RIP=" << (void*)ep->ContextRecord->Rip << "\n";
+    MessageBoxA(nullptr, buf, "BODYCAM ULTRA — ошибка", MB_ICONERROR);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
+    SetUnhandledExceptionFilter(dumpCrash);   // любой краш -> окно с кодом и запись в bodycam.log
     using namespace bv;
     // рабочая папка рядом с exe
     char exePath[MAX_PATH]; GetModuleFileNameA(nullptr, exePath, MAX_PATH);
@@ -99,34 +115,35 @@ int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
     rid[0].usUsagePage = 0x01; rid[0].usUsage = 0x02; rid[0].dwFlags = RIDEV_NOLEGACY; rid[0].hwndTarget = bv::s_hwnd;
     rid[1].usUsagePage = 0x01; rid[1].usUsage = 0x06; rid[1].hwndTarget = nullptr;
     RegisterRawInputDevices(rid, 2, sizeof(RAWINPUTDEVICE));
-    if (!g.init(false, g.settings)) {
-        MessageBoxA(nullptr, "Не удалось запустить: нужен GPU с Vulkan 1.3 и рядом с exe должен лежать assets.pak", "BODYCAM ULTRA", MB_ICONERROR);
-        return 1;
-    }
-    // игровой цикл: фиксированный dt
-    LARGE_INTEGER prev; QueryPerformanceCounter(&prev);
-    double acc = 0;
-    static bv::InputState input;
-    MSG m;
-    while (bv::s_running && !g.wantsQuit()) {
-        while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) {
-            if (m.message == WM_QUIT) bv::s_running = false;
-            TranslateMessage(&m); DispatchMessageA(&m);
+    {
+        if (!g.init(false, g.settings)) {
+            MessageBoxA(nullptr, "Не удалось запустить. Причина — в bodycam.log рядом с exe.\n\nОбычно это: нет GPU с Vulkan 1.3 (драйвер 2022+), или рядом с exe нет assets.pak / папки shaders.", "BODYCAM ULTRA", MB_ICONERROR);
+            return 1;
         }
-        LARGE_INTEGER now; QueryPerformanceCounter(&now);
-        float dt = (float)((now.QuadPart - prev.QuadPart) / (double)s_qpcFreq.QuadPart);
-        prev = now;
-        dt = dt > 0.1f ? 0.1f : dt;
-        bv::InputState copy = input;
-        input.mouseDx = 0; input.mouseDy = 0; input.wheel = 0;
-        memset(input.keyPressed, 0, sizeof input.keyPressed);
-        memset(input.mousePressed, 0, sizeof input.mousePressed);
-        input.uiMouseClick = false;
-        copy.uiMouseClick = false;
-        g.frame(copy, dt);
-        Sleep(1);
+        s_vkReady = true;
+        // игровой цикл: фиксированный dt
+        LARGE_INTEGER prev; QueryPerformanceCounter(&prev);
+        MSG m;
+        while (bv::s_running && !g.wantsQuit()) {
+            while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) {
+                if (m.message == WM_QUIT) bv::s_running = false;
+                TranslateMessage(&m); DispatchMessageA(&m);
+            }
+            LARGE_INTEGER now; QueryPerformanceCounter(&now);
+            float dt = (float)((now.QuadPart - prev.QuadPart) / (double)s_qpcFreq.QuadPart);
+            prev = now;
+            dt = dt > 0.1f ? 0.1f : dt;
+            bv::InputState copy = g_input;
+            g_input.mouseDx = 0; g_input.mouseDy = 0; g_input.wheel = 0;
+            memset(g_input.keyPressed, 0, sizeof g_input.keyPressed);
+            memset(g_input.mousePressed, 0, sizeof g_input.mousePressed);
+            g_input.uiMouseClick = false;
+            g.frame(copy, dt);
+            Sleep(1);
+        }
     }
     g.settings.save(bv::appDir() + "/settings.ini");
     g.shutdown();
     return 0;
 }
+

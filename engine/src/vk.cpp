@@ -630,7 +630,7 @@ bool VkContext::init(const char* appName, void* hwnd, int w, int h, bool headles
     pickDevice();
     if (!phys_) return false;
     createDevice(headless);
-    if (!device_) return false;
+    if (!device_) { LOGE("init: устройство не создано (см. ошибку выше)"); return false; }
     if (!headless) createSwapchain(w, h);
     else { headW_ = w; headH_ = h; }
     caps_.maxComputeWG = 65535;

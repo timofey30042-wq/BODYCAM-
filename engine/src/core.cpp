@@ -26,7 +26,7 @@ void logMsg(LogLevel l, const char* fmt, ...) {
     static std::mutex m; char buf[2048]; va_list a; va_start(a, fmt); vsnprintf(buf, sizeof buf, fmt, a); va_end(a);
     const char* tag = l == LogLevel::Error ? "ERR " : l == LogLevel::Warn ? "WRN " : "    ";
     { std::lock_guard<std::mutex> g(m); fprintf(stderr, "%s%s\n", tag, buf); }
-    if (l == LogLevel::Error) { std::ofstream f(g_appDir + "/bodycam.log", std::ios::app); f << tag << buf << "\n"; }
+    { std::ofstream f(g_appDir + "/bodycam.log", std::ios::app); f << tag << buf << "\n"; }
 }
 
 std::string loadFile(const std::string& path, bool* ok) {

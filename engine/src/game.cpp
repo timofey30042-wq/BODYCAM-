@@ -51,7 +51,9 @@ bool Game::init(bool headless, const Settings& s) {
     settings.save(appDir() + "/settings.ini");
     if (g_assets.raw("mesh/cap_hi.bcm") == nullptr && !g_assets.init(appDir() + "/assets.pak")) { LOGE("assets.pak не найден"); return false; }
     g_r.quality().applyProfile(settings.quality);
-    if (!g_r.init(settings.width, settings.height, headless)) return false;
+    LOGI("init: рендерер...");
+    if (!g_r.init(settings.width, settings.height, headless)) { LOGE("init: рендерер не стартовал"); return false; }
+    LOGI("init: рендерер готов (GPU: %s)", g_r.gpuName());
     // материалы мира
     matWall = g_r.createMaterialFromAsset("brick", Vec4(1, 1, 1, 0), Vec4(0.45f, 1, 0, 1), Vec4(0.12f, 0, 3, 0));
     matFloor = g_r.createMaterialFromAsset("concrete", Vec4(1, 1, 1, 0), Vec4(0.5f, 1, 0, 1), Vec4(0.15f, 0, 3, 0));
@@ -81,9 +83,10 @@ bool Game::init(bool headless, const Settings& s) {
         d.transform(Mat4::translation(Vec3(0.95f, 1.0f, 0.06f)));
         meshDoor = g_r.addProceduralMesh(d);
     }
-    // руки
+    LOGI("init: материалы и меши готовы");
     armsSkel.bind(g_assets.skeleton("arms"));
-    if (!headless) g_audio.init();
+    if (!headless) { LOGI("init: аудио..."); g_audio.init(); }
+    LOGI("init: игра готова");
     return true;
 }
 
