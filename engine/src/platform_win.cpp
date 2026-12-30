@@ -75,14 +75,36 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace bv
 
+// показ диалога с UTF-8-строкой (MessageBoxA портит кириллицу — только wide)
+static void showUtf8Box(const char* utf8, const char* titleUtf8, UINT flags) {
+    std::wstring wbuf, wtitle;
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (n > 0) { wbuf.resize(n); MultiByteToWideChar(CP_UTF8, 0, utf8, -1, &wbuf[0], n); }
+    n = MultiByteToWideChar(CP_UTF8, 0, titleUtf8, -1, nullptr, 0);
+    if (n > 0) { wtitle.resize(n); MultiByteToWideChar(CP_UTF8, 0, titleUtf8, -1, &wtitle[0], n); }
+    MessageBoxW(nullptr, wbuf.c_str(), wtitle.c_str(), flags);
+}
+
+// последние строки bodycam.log — чтобы причина была видна сразу в диалоге
+static std::string tailOfLog() {
+    std::ifstream f(bv::g_appDir + "/bodycam.log");
+    if (!f) return "(bodycam.log не создан — ошибка до начала логирования)";
+    std::vector<std::string> lines; std::string ln;
+    while (std::getline(f, ln)) if (!ln.empty()) lines.push_back(ln);
+    std::string out = "Последние строки bodycam.log:\n";
+    size_t start = lines.size() > 6 ? lines.size() - 6 : 0;
+    for (size_t i = start; i < lines.size(); i++) out += "  " + lines[i] + "\n";
+    return out;
+}
+
 // SEH-фильтр: пишет код краша в bodycam.log и показывает окно
 static LONG WINAPI dumpCrash(EXCEPTION_POINTERS* ep) {
-    char buf[256];
-    snprintf(buf, sizeof buf, "КРАШ: исключение 0x%08lX — подробности в bodycam.log", (unsigned long)ep->ExceptionRecord->ExceptionCode);
+    char buf[512];
+    snprintf(buf, sizeof buf, "КРАШ: исключение 0x%08lX\n\n%s", (unsigned long)ep->ExceptionRecord->ExceptionCode, tailOfLog().c_str());
     std::ofstream f(bv::g_appDir + "/bodycam.log", std::ios::app);
     f << "[CRASH] исключение 0x" << std::hex << ep->ExceptionRecord->ExceptionCode << "\n";
     if (ep->ContextRecord) f << "[CRASH] RIP=" << (void*)ep->ContextRecord->Rip << "\n";
-    MessageBoxA(nullptr, buf, "BODYCAM ULTRA — ошибка", MB_ICONERROR);
+    showUtf8Box(buf, "BODYCAM ULTRA — ошибка", MB_ICONERROR);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -116,8 +138,23 @@ int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
     rid[1].usUsagePage = 0x01; rid[1].usUsage = 0x06; rid[1].hwndTarget = nullptr;
     RegisterRawInputDevices(rid, 2, sizeof(RAWINPUTDEVICE));
     {
+        // предварительные проверки файлов — понятные сообщения вместо общих
+        WIN32_FIND_DATAA fd;
+        bool pakOk = FindFirstFileA((bv::g_appDir + "\\assets.pak").c_str(), &fd) != INVALID_HANDLE_VALUE;
+        bool shadersOk = FindFirstFileA((bv::g_appDir + "\\shaders\\geo.vert.spv").c_str(), &fd) != INVALID_HANDLE_VALUE;
+        if (!pakOk || !shadersOk) {
+            std::string msg = "Рядом с exe нет нужных файлов:\n";
+            if (!pakOk) msg += "  - assets.pak (62 МБ, ресурсы игры)\n";
+            if (!shadersOk) msg += "  - папка shaders/ (шейдеры .spv)\n";
+            msg += "\nСкачайте полный архив BodycamUltra_Windows.zip и распакуйте целиком.";
+            showUtf8Box(msg.c_str(), "BODYCAM ULTRA — нет файлов", MB_ICONERROR);
+            return 1;
+        }
         if (!g.init(false, g.settings)) {
-            MessageBoxA(nullptr, "Не удалось запустить. Причина — в bodycam.log рядом с exe.\n\nОбычно это: нет GPU с Vulkan 1.3 (драйвер 2022+), или рядом с exe нет assets.pak / папки shaders.", "BODYCAM ULTRA", MB_ICONERROR);
+            std::string msg = "Не удалось инициализировать Vulkan.\n\n" + tailOfLog() +
+                "\nЧастые причины: драйвер GPU старее 2022 года (нет Vulkan 1.3),\n"
+                "или в системе нет установленного Vulkan Runtime.";
+            showUtf8Box(msg.c_str(), "BODYCAM ULTRA — Vulkan", MB_ICONERROR);
             return 1;
         }
         s_vkReady = true;
