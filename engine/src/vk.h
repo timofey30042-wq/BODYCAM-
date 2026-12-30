@@ -184,5 +184,6 @@ private:
 };
 
 extern VkContext g_vk;
+extern void* g_mainHwnd;   // HWND главного окна (ставится платформенным слоем до init)
 
 }  // namespace bv

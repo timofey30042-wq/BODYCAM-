@@ -132,6 +132,7 @@ int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int) {
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     bv::s_hwnd = CreateWindowA("BodycamUltraWnd", "BODYCAM ULTRA", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         100, 60, r.right - r.left, r.bottom - r.top, nullptr, nullptr, hInst, nullptr);
+    bv::g_mainHwnd = (void*)bv::s_hwnd;   // HWND до инициализации Vulkan — иначе surface не создать
     // сырой ввод мыши и клавиатуры
     RAWINPUTDEVICE rid[2] = {};
     rid[0].usUsagePage = 0x01; rid[0].usUsage = 0x02; rid[0].dwFlags = RIDEV_NOLEGACY; rid[0].hwndTarget = bv::s_hwnd;

@@ -89,14 +89,7 @@ bool VkContext::createInstance(const char* appName, bool headless) {
     GETINST(vkCreateSwapchainKHR) GETINST(vkDestroySwapchainKHR) GETINST(vkGetSwapchainImagesKHR) GETINST(vkAcquireNextImageKHR) GETINST(vkQueuePresentKHR)
     if (!headless) {
 #if defined(_WIN32)
-        static PFN_vkCreateWin32SurfaceEXT_t pCreateSurface = (PFN_vkCreateWin32SurfaceEXT_t)g_vkGetInstanceProcAddr(inst_, "vkCreateWin32SurfaceEXT");
-        static PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR_t pPresSupport = (PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR_t)g_vkGetInstanceProcAddr(inst_, "vkGetPhysicalDeviceWin32PresentationSupportKHR");
-        (void)pPresSupport;
-        if (pCreateSurface) {
-            VkWin32SurfaceCreateInfoKHR sc{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
-            sc.hinstance = GetModuleHandleA(nullptr); sc.hwnd = (HWND)hwnd_;
-            VKFATAL(pCreateSurface(inst_, &sc, nullptr, &surface_));
-        }
+
 #endif
     }
     return true;
@@ -624,9 +617,24 @@ uint32_t VkContext::acquireSwap(VkSemaphore sig, uint32_t* idxOut) {
 }
 
 // ---------------------------------------------------------------- init/shutdown
+void* g_mainHwnd = nullptr;
+
 bool VkContext::init(const char* appName, void* hwnd, int w, int h, bool headless) {
-    headless_ = headless; hwnd_ = hwnd;
+    headless_ = headless; hwnd_ = hwnd ? hwnd : g_mainHwnd;
+    LOGI("init: hwnd=%p headless=%d", hwnd_, (int)headless);
     if (!createInstance(appName, headless)) return false;
+    if (!headless) {
+        // surface нужен ДО pickDevice: без него не проверить поддержку презентации
+#if defined(_WIN32)
+        static PFN_vkCreateWin32SurfaceEXT_t pCreateSurface = (PFN_vkCreateWin32SurfaceEXT_t)g_vkGetInstanceProcAddr(inst_, "vkCreateWin32SurfaceEXT");
+        if (!pCreateSurface) { LOGE("init: vkCreateWin32SurfaceEXT не загружен"); return false; }
+        VkWin32SurfaceCreateInfoKHR sc{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
+        sc.hinstance = GetModuleHandleA(nullptr); sc.hwnd = (HWND)hwnd_;
+        VkResult sr = pCreateSurface(inst_, &sc, nullptr, &surface_);
+        if (sr != VK_SUCCESS || !surface_) { LOGE("init: surface не создан (%d)", (int)sr); return false; }
+        LOGI("init: surface создан");
+#endif
+    }
     pickDevice();
     if (!phys_) return false;
     createDevice(headless);

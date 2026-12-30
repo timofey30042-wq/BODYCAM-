@@ -19,7 +19,7 @@ void QualitySettings::applyProfile(int p) {
 bool Renderer::init(int w, int h, bool headless) {
     vk = &g_vk;
     w_ = w; h_ = h; headless_ = headless;
-    if (!g_vk.init("BODYCAM ULTRA", nullptr, w, h, headless)) return false;
+    if (!g_vk.init("BODYCAM ULTRA", g_mainHwnd, w, h, headless)) return false;
     // большие буферы
     instBuf_ = vk->createBuffer(MAX_INSTANCES * sizeof(GPUInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     matBuf_ = vk->createBuffer(MAX_MATERIALS * sizeof(GPUMaterial), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
