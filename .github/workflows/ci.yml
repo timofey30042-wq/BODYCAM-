@@ -37,4 +37,5 @@ jobs:
           echo "ВСЕ CPU-ПРОВЕРКИ ПРОЙДЕНЫ"
 
       - name: Итог
-        run: echo "Bodycam CI: шейдеры собраны ($(ls build/shaders/*.spv | wc -l) SPIR-V), движок скомпилирован, тесты зелёные"
+        run: |
+          echo "Bodycam CI: шейдеры собраны ($(ls build/shaders/*.spv | wc -l) SPIR-V), движок скомпилирован, тесты зелёные"

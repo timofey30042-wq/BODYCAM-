@@ -78,4 +78,5 @@ jobs:
           path: BodycamUltra_Windows.zip
 
       - name: Итог
-        run: echo "BodyCam Windows Build готов: артефакт BodycamUltra-exe и полный пакет"
+        run: |
+          echo "BodyCam Windows Build готов: артефакт BodycamUltra-exe и полный пакет"
