@@ -1,0 +1,8 @@
+upload/
+build/obj/
+build/bodycam_test
+build/bodycam_asan
+build/*.o
+engine/build/
+*.log
+/tmp/

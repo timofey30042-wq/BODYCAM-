@@ -34,9 +34,9 @@ SRC="$ROOT/engine/src"
 OBJS=""
 for f in core assets geom vk renderer renderer_frame physics anim audio level game game2 png; do
   o="$ROOT/build/$f.o"
-  $CXX -std=c++20 -O1 -I"$SRC" -I"${VK_HEADERS:-/tmp/tools/vk/include}" -c "$SRC/$f.cpp" -o "$o" &
+  $CXX -std=c++20 -O1 -I"$SRC" -I"${VK_HEADERS:-/tmp/tools/vk/vk/include}" -c "$SRC/$f.cpp" -o "$o" &
   OBJS="$OBJS $o"
 done
 wait
-$CXX -std=c++20 -O1 -I"$SRC" -I"${VK_HEADERS:-/tmp/tools/vk/include}" "$SRC/test_main.cpp" $OBJS -o "$ROOT/build/bodycam_test" -lpthread -ldl
+$CXX -std=c++20 -O1 -I"$SRC" -I"${VK_HEADERS:-/tmp/tools/vk/vk/include}" "$SRC/test_main.cpp" $OBJS -o "$ROOT/build/bodycam_test" -lpthread -ldl
 echo "готово: $ROOT/build/bodycam_test"

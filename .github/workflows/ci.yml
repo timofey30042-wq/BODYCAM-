@@ -1,0 +1,40 @@
+name: "Bodycam CI - проверка"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Сборка движка + CPU-проверки
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Инструменты (g++, glslang)
+        run: sudo apt-get update && sudo apt-get install -y g++ glslang-tools libvulkan-dev
+
+      - name: Vulkan Headers
+        run: |
+          git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/vkh
+          echo "VK_HEADERS=/tmp/vkh/include" >> "$GITHUB_ENV"
+
+      - name: Сборка движка и шейдеров
+        run: |
+          export GLSLANG=/usr/bin/glslangValidator
+          bash source/build_linux.sh
+
+      - name: Smoke-тесты (геометрия, физика, анимация, IK)
+        run: |
+          export LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu
+          BV_SMOKE=1 build/bodycam_test /tmp/frame 0 0 2>&1 | tee smoke.log
+          grep -q "CPU-проверки пройдены" smoke.log
+          grep -q "луч в ящик: t=4.00" smoke.log
+          grep -q "после IK рука" smoke.log
+          echo "ВСЕ CPU-ПРОВЕРКИ ПРОЙДЕНЫ"
+
+      - name: Итог
+        run: echo "Bodycam CI: шейдеры собраны ($(ls build/shaders/*.spv | wc -l) SPIR-V), движок скомпилирован, тесты зелёные"

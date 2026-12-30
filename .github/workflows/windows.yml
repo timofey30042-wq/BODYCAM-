@@ -1,0 +1,81 @@
+name: "BodyCam Windows Build - .exe артефакт"
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Кросс-сборка BodycamUltra.exe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Инструменты (glslang)
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools zip
+
+      - name: Vulkan Headers
+        run: |
+          git clone --depth 1 --branch v1.3.290 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/vkh
+          echo "VK_HEADERS=/tmp/vkh/include" >> "$GITHUB_ENV"
+
+      - name: Zig (кросс-компилятор x86_64-windows)
+        run: |
+          curl -sL -o /tmp/zig.tar.xz https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+          mkdir -p /tmp/zig && tar xJf /tmp/zig.tar.xz -C /tmp/zig --strip-components=1
+          /tmp/zig/zig version
+
+      - name: Компиляция шейдеров (SPIR-V)
+        run: |
+          export GLSLANG=/usr/bin/glslangValidator
+          export VK_HEADERS=/tmp/vkh/include
+          mkdir -p build/shaders
+          EXT='#version 460
+          #extension GL_EXT_scalar_block_layout : require
+          #extension GL_EXT_nonuniform_qualifier : require
+          #extension GL_GOOGLE_include_directive : require'
+          for f in engine/shaders/*.vert engine/shaders/*.frag engine/shaders/*.comp; do
+            base=$(basename "$f"); tmp="/tmp/bc_$base"
+            if head -1 "$f" | grep -q "#version"; then cp "$f" "$tmp"; else printf "%s\n" "$EXT" > "$tmp"; cat "$f" >> "$tmp"; fi
+            glslangValidator -V --target-env vulkan1.3 -Iengine/shaders "$tmp" -o "build/shaders/${base}.spv"
+          done
+          rm -f /tmp/bc_*
+          echo "шейдеров: $(ls build/shaders/*.spv | wc -l)"
+
+      - name: Кросс-сборка BodycamUltra.exe
+        run: |
+          cd engine/src
+          /tmp/zig/zig c++ -target x86_64-windows-gnu -std=c++20 -O2 \
+            -I. -I/tmp/vkh/include \
+            core.cpp assets.cpp geom.cpp vk.cpp renderer.cpp renderer_frame.cpp \
+            physics.cpp anim.cpp audio.cpp level.cpp game.cpp game2.cpp png.cpp platform_win.cpp \
+            -o ../../build/BodycamUltra.exe -lwinmm -luser32 -lkernel32 -lgdi32 -lshell32 -lole32
+          file ../../build/BodycamUltra.exe
+
+      - name: Сборка пакета
+        run: |
+          mkdir -p package/shaders
+          cp build/BodycamUltra.exe package/
+          cp build/package/assets.pak package/
+          cp build/shaders/*.spv package/shaders/
+          cp build/package/README.txt package/ 2>/dev/null || true
+          cp build/package/build.bat package/ 2>/dev/null || true
+          cd package && zip -q -r ../BodycamUltra_Windows.zip . && cd ..
+          ls -la package
+
+      - name: Артефакт .exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: BodycamUltra-exe
+          path: build/BodycamUltra.exe
+
+      - name: Артефакт полного пакета
+        uses: actions/upload-artifact@v4
+        with:
+          name: BodycamUltra-Windows-package
+          path: BodycamUltra_Windows.zip
+
+      - name: Итог
+        run: echo "BodyCam Windows Build готов: артефакт BodycamUltra-exe и полный пакет"
