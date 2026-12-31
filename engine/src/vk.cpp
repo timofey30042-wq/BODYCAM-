@@ -76,27 +76,28 @@ bool VkContext::createInstance(const char* appName, bool headless) {
 #endif
     std::vector<const char*> want;
     if (hasExt(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) want.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
-    if (!headless) { want.push_back(VK_KHR_SURFACE_EXTENSION_NAME); want.push_back(platformSurf); }   // всегда — без них нет окна
-    for (auto& e : exts) if (strstr(e.extensionName, "debug")) want.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (!headless && hasExt(VK_KHR_SURFACE_EXTENSION_NAME)) want.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+    if (!headless && hasExt(platformSurf)) want.push_back(platformSurf);
+    // отладочные расширения НЕ запрашиваем (мы ими не пользуемся; старые ICD на них падают)
     { std::sort(want.begin(), want.end()); want.erase(std::unique(want.begin(), want.end()), want.end()); }
-    std::vector<const char*> layers;
-    for (auto& e : exts) if (strstr(e.extensionName, "VK_LAYER_KHRONOS_validation")) layers.push_back("VK_LAYER_KHRONOS_validation");
 
-    VkApplicationInfo ai{ VK_STRUCTURE_TYPE_APPLICATION_INFO }; ai.pApplicationName = appName; ai.apiVersion = VK_API_VERSION_1_3;
+    VkApplicationInfo ai{ VK_STRUCTURE_TYPE_APPLICATION_INFO }; ai.pApplicationName = appName;
+    // версия 1.1 в appInfo: старые лоадеры/драйверы падают на запросе 1.3.
+    // Возможности 1.3 (dynamic rendering и т.д.) включаются при создании устройства, если GPU их умеет.
+    ai.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo ci{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ci.pApplicationInfo = &ai;
     ci.enabledExtensionCount = (uint32_t)want.size(); ci.ppEnabledExtensionNames = want.data();
-    ci.enabledLayerCount = (uint32_t)layers.size(); ci.ppEnabledLayerNames = layers.data();
+    ci.enabledLayerCount = 0; ci.ppEnabledLayerNames = nullptr;
+    LOGI("vkCreateInstance: расширений=%u, api=1.1", (uint32_t)want.size());
     VkResult ir = vkCreateInstance(&ci, nullptr, &inst_);
     if (ir != VK_SUCCESS) {
-        // возможно, лоадер не знал какое-то из расширений — повторяем только с тем, что он сам перечислил
-        LOGE("vkCreateInstance: %d — повтор с перечисленными расширениями", (int)ir);
+        // совсем старый лоадер без props2 — повтор с минимальным набором (только поверхность)
+        LOGE("vkCreateInstance: %d — повтор с минимальным набором", (int)ir);
         want.clear();
-        if (hasExt(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) want.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
         if (!headless) {
             if (hasExt(VK_KHR_SURFACE_EXTENSION_NAME)) want.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
             if (hasExt(platformSurf)) want.push_back(platformSurf);
         }
-        for (auto& e : exts) if (strstr(e.extensionName, "debug")) want.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         { std::sort(want.begin(), want.end()); want.erase(std::unique(want.begin(), want.end()), want.end()); }
         ci.enabledExtensionCount = (uint32_t)want.size(); ci.ppEnabledExtensionNames = want.data();
         VKFATAL(vkCreateInstance(&ci, nullptr, &inst_));
@@ -219,6 +220,18 @@ void VkContext::createDevice(bool headless) {
     LOADDEV(vkGetBufferDeviceAddress) LOADDEV(vkWaitSemaphores) LOADDEV(vkSignalSemaphore) LOADDEV(vkCmdResetQueryPool) LOADDEV(vkDeviceWaitIdle)
     LOADDEV(vkGetImageMemoryRequirements) LOADDEV(vkGetBufferMemoryRequirements) LOADDEV(vkCmdCopyImageToBuffer) LOADDEV(vkCmdDrawIndexed)
     LOADDEV(vkFreeCommandBuffers)
+    // запасные KHR/EXT-имена: старый лоадер может не знать ядр-1.3/1.2 имена команд
+#define LOADALT(fn, alt) if (!fn) fn = (PFN_##fn)(void(*)(void))g_vkGetInstanceProcAddr(inst_, alt);
+    LOADALT(vkCmdBeginRendering, "vkCmdBeginRenderingKHR")
+    LOADALT(vkCmdEndRendering, "vkCmdEndRenderingKHR")
+    LOADALT(vkCmdPipelineBarrier2, "vkCmdPipelineBarrier2KHR")
+    LOADALT(vkQueueSubmit2, "vkQueueSubmit2KHR")
+    LOADALT(vkCmdWriteTimestamp2, "vkCmdWriteTimestamp2KHR")
+    LOADALT(vkGetBufferDeviceAddress, "vkGetBufferDeviceAddressEXT")
+    LOADALT(vkWaitSemaphores, "vkWaitSemaphoresKHR")
+    LOADALT(vkSignalSemaphore, "vkSignalSemaphoreKHR")
+    if (!vkCmdBeginRendering || !vkQueueSubmit2 || !vkCmdPipelineBarrier2)
+        LOGE("createDevice: команды dynamic rendering/synchronization2 не найдены — лоадер Vulkan слишком старый");
     vkGetDeviceQueue(device_, qfam_, 0, &queue_);
 }
 
