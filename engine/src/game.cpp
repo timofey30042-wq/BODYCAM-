@@ -23,6 +23,7 @@ static const char* CHAR_NAMES[6] = { "cap", "shades", "goggles", "nvg", "elder",
 void Settings::save(const std::string& path) {
     std::ofstream f(path);
     f << "width=" << width << "\nheight=" << height << "\nfullscreen=" << fullscreen << "\nquality=" << quality
+        << "\nautoquality=" << autoQuality
         << "\nsensitivity=" << sensitivity << "\nfov=" << fovBase << "\ndynamicres=" << dynamicRes << "\nvolume=" << volume << "\n";
 }
 void Settings::load(const std::string& path) {
@@ -37,6 +38,7 @@ void Settings::load(const std::string& path) {
         else if (k == "height") height = atoi(v.c_str());
         else if (k == "fullscreen") fullscreen = atoi(v.c_str()) != 0;
         else if (k == "quality") quality = clampi(atoi(v.c_str()), 0, 3);
+        else if (k == "autoquality") autoQuality = atoi(v.c_str()) != 0;
         else if (k == "sensitivity") sensitivity = (float)atof(v.c_str());
         else if (k == "fov") fovBase = (float)atof(v.c_str());
         else if (k == "dynamicres") dynamicRes = atoi(v.c_str()) != 0;
@@ -51,8 +53,11 @@ bool Game::init(bool headless, const Settings& s) {
     settings.save(appDir() + "/settings.ini");
     if (g_assets.raw("mesh/cap_hi.bcm") == nullptr && !g_assets.init(appDir() + "/assets.pak")) { LOGE("assets.pak не найден"); return false; }
     g_r.quality().applyProfile(settings.quality);
+    g_r.dynamicRes = settings.dynamicRes;
+    g_r.autoQuality = settings.autoQuality;
     LOGI("init: рендерер...");
     if (!g_r.init(settings.width, settings.height, headless)) { LOGE("init: рендерер не стартовал"); return false; }
+    if (settings.autoQuality) settings.quality = g_r.quality().profile;   // синхронизируем меню с автопрофилем
     LOGI("init: рендерер готов (GPU: %s)", g_r.gpuName());
     // материалы мира
     matWall = g_r.createMaterialFromAsset("brick", Vec4(1, 1, 1, 0), Vec4(0.45f, 1, 0, 1), Vec4(0.12f, 0, 3, 0));
@@ -205,6 +210,7 @@ void Game::spawnEnemy(Vec3 pos, bool zombie) {
 void Game::frame(InputState& in, float dt) {
     input = in;
     time_ += dt;
+    g_r.setPerfDt(dt);   // для динамического разрешения
     if (curLevel_ < 0 && state != GameState::MENU) loadLevel(0);
     if (state == GameState::MENU) {
         processMenuInput(in);

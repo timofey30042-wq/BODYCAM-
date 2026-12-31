@@ -6,6 +6,17 @@ namespace bv {
 static inline float keyPitch(float v) { return v; }
 
 // ---------------------------------------------------------------- меню
+static const char* QUALITY_NAMES[4] = { "СЛАБЫЙ ПК", "СРЕДНЕЕ", "ВЫСОКОЕ", "УЛЬТРА" };
+
+void Game::cycleQuality() {
+    settings.quality = (settings.quality + 1) % 4;
+    settings.autoQuality = 0;               // ручной выбор отключает автодетект
+    g_r.quality().applyProfile(settings.quality);
+    g_r.quality().renderScale = std::min(g_r.quality().renderScale, g_r.quality().renderScaleCap);
+    settings.save(appDir() + "/settings.ini");
+    LOGI("Профиль графики: %s", QUALITY_NAMES[settings.quality]);
+}
+
 void Game::processMenuInput(InputState& in) {
     static const int items = 6;
     if (in.keyPressed['W'] || in.mousePressed[0]) menuSel += in.mousePressed[0] ? 0 : -1;
@@ -17,12 +28,12 @@ void Game::processMenuInput(InputState& in) {
             case 0: levelSel = 0; loadLevel(levelSel); break;
             case 1: levelSel = 1; loadLevel(levelSel); break;
             case 2: levelSel = 2; loadLevel(levelSel); break;
-            case 3: settings.quality = (settings.quality + 1) % 4; g_r.quality().applyProfile(settings.quality); break;
-            case 4: settings.sensitivity += 0.25f; if (settings.sensitivity > 3) settings.sensitivity = 0.5f; break;
+            case 3: cycleQuality(); break;
+            case 4: settings.sensitivity += 0.25f; if (settings.sensitivity > 3) settings.sensitivity = 0.5f; settings.save(appDir() + "/settings.ini"); break;
             case 5: quit_ = true; break;
         }
     }
-    if (in.keyPressed['R']) { settings.quality = (settings.quality + 1) % 4; g_r.quality().applyProfile(settings.quality); }
+    if (in.keyPressed['R']) cycleQuality();
 }
 
 void Game::renderMenu(InputState& in) {
@@ -35,7 +46,7 @@ void Game::renderMenu(InputState& in) {
     snprintf(buf[0], 128, "Операция: Заброшенное здание");
     snprintf(buf[1], 128, "Операция: Ночной двор");
     snprintf(buf[2], 128, "Полигон: Огневой рубеж");
-    snprintf(buf[3], 128, "Графика: %s", settings.quality == 0 ? "LOW" : settings.quality == 1 ? "MEDIUM" : settings.quality == 2 ? "HIGH" : "ULTRA");
+    snprintf(buf[3], 128, "Графика: %s%s", QUALITY_NAMES[settings.quality & 3], settings.autoQuality ? " (авто)" : "");
     snprintf(buf[4], 128, "Чувствительность: %.2f", settings.sensitivity);
     snprintf(buf[5], 128, "Выход");
     for (int i = 0; i < 6; i++) items[i] = buf[i];
@@ -48,7 +59,7 @@ void Game::renderMenu(InputState& in) {
         if (sel) g_r.uiRect(W * 0.078f, y - H * 0.024f, W * 0.42f, H * 0.062f, Vec4(0.9f, 0.3f, 0.15f, 0.25f));
         g_r.uiText(W * 0.085f, y, items[i], H * 0.035f, sel ? Vec4(1, 0.95f, 0.9f, 1) : Vec4(0.55f, 0.56f, 0.6f, 1));
     }
-    g_r.uiText(W * 0.08f, H * 0.92f, "W/S — выбор, Enter — подтвердить, R — качество графики", H * 0.024f, Vec4(0.45f, 0.46f, 0.5f, 1));
+    g_r.uiText(W * 0.08f, H * 0.92f, "W/S — выбор, Enter — подтвердить, R — качество графики (изменение теней — после перезапуска)", H * 0.024f, Vec4(0.45f, 0.46f, 0.5f, 1));
 }
 
 // ---------------------------------------------------------------- игрок

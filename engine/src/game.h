@@ -77,7 +77,8 @@ static inline int clampi(int v, int a, int b) { return v < a ? a : v > b ? b : v
 struct Settings {
     int width = 1280, height = 720;
     bool fullscreen = false;
-    int quality = 3;              // 0..3
+    int quality = 3;              // 0..3 (0 СЛАБЫЙ ПК, 3 УЛЬТРА)
+    int autoQuality = 1;          // 1 = выбирать профиль по GPU при запуске
     float sensitivity = 1.0f;
     float fovBase = 78;
     bool dynamicRes = true;
@@ -165,6 +166,7 @@ private:
     void renderMenu(InputState& in);
     void pushBodycamEffects(float dt, InputState& in);
     void processMenuInput(InputState& in);
+    void cycleQuality();
     int loadGunModel(const std::string& gun, int& firstMat);
     void spawnEnemy(Vec3 pos, bool zombie);
     void menuCam();

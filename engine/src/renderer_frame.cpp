@@ -35,7 +35,7 @@ void Renderer::recordFrame(VkCommandBuffer cb, int frame, bool renderUI) {
         cd.resolution = Vec4((float)rw, (float)rh, 1.f / rw, 1.f / rh);
         cd.fog = Vec4(camParams_.fogDensity, camParams_.chroma * 100.0f, camParams_.distortion, camParams_.rain);
         cd.exposure = Vec4(exposureCur_, 0, 0, 0);
-        cd.misc = Vec4(0, (float)quality_.shadows, camParams_.zFar, camParams_.time);
+        cd.misc = Vec4(quality_.shadowsOn ? 1.0f : 0.0f, (float)quality_.shadows, camParams_.zFar, camParams_.time);
         memcpy(camUbo[frame].mapped, &cd, sizeof cd);
     }
     // инстансы
@@ -199,6 +199,7 @@ void Renderer::recordFrame(VkCommandBuffer cb, int frame, bool renderUI) {
     }
 
     // ---------- тени ----------
+    if (quality_.shadowsOn)
     for (int cascade = 0; cascade < 4; cascade++) {
         VkRect2D sc{ { 0, 0 }, { (uint32_t)quality_.shadows, (uint32_t)quality_.shadows } };
         VkClearDepthStencilValue clear{ 0.0f, 0 };
@@ -315,10 +316,11 @@ void Renderer::recordFrame(VkCommandBuffer cb, int frame, bool renderUI) {
 
     // ---------- частицы ----------
     if (quality_.particles && !emitters_.empty()) {
+        uint32_t pool = (uint32_t)std::min(PARTICLE_POOL, quality_.particlePool);
         uint32_t pc[2] = { 0, 0 };
         vkCmdPushConstants(cb, vk->commonLayout(), VK_SHADER_STAGE_ALL, 0, 8, pc);
         dispatch(cb, pEmit_, (MAX_EMITTERS * 64 + 63) / 64, 1, 1, vk);
-        dispatch(cb, pSim_, (PARTICLE_POOL + 63) / 64, 1, 1, vk);
+        dispatch(cb, pSim_, (pool + 63) / 64, 1, 1, vk);
         vk->memoryBarrierAll(cb, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
         VkRenderingAttachmentInfo colorAtt{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
         colorAtt.imageView = hdr_[cur].view; colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -339,7 +341,7 @@ void Renderer::recordFrame(VkCommandBuffer cb, int frame, bool renderUI) {
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pParticles_);
         VkDescriptorSet sets[2] = { vk->bindlessSet(), vk->frameSet(frame) };
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->commonLayout(), 0, 2, sets, 0, nullptr);
-        vkCmdDraw(cb, 4, PARTICLE_POOL, 0, 0);
+        vkCmdDraw(cb, 4, pool, 0, 0);
         vkCmdEndRendering(cb);
         vk->imageBarrier(cb, hdr_[cur].image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
     }
@@ -422,6 +424,18 @@ void Renderer::endFrame(bool renderUI) {
             exposureCur_ = lerpf(exposureCur_, target, 0.12f);
         }
         h[0] = 0; h[1] = 0;
+    }
+    // динамическое разрешение: держим ~45-58 FPS подстройкой renderScale
+    if (dynamicRes && perfDt_ > 0.001f) {
+        perfAcc_ += perfDt_; perfFrames_++;
+        if (perfFrames_ >= 30) {
+            float avg = perfAcc_ / perfFrames_;
+            if (avg > 1.0f / 40.0f && quality_.renderScale > 0.45f)
+                quality_.renderScale = std::max(0.45f, quality_.renderScale * 0.88f);
+            else if (avg < 1.0f / 58.0f && quality_.renderScale < quality_.renderScaleCap)
+                quality_.renderScale = std::min(quality_.renderScaleCap, quality_.renderScale * 1.06f);
+            perfAcc_ = 0; perfFrames_ = 0;
+        }
     }
     frameIndex_++;
     hdrIndex_ = (hdrIndex_ + 1) % 3;

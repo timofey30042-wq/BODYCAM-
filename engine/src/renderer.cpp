@@ -8,10 +8,26 @@ Renderer g_r;
 void QualitySettings::applyProfile(int p) {
     profile = p;
     switch (p) {
-        case 0: shadows = 1024; ssao = false; ssr = false; volumetrics = true; taa = true; bloom = true; dof = false; motionBlur = false; chroma = false; grain = true; fxaa = true; particles = true; volRes = 2; renderScale = 0.75f; break;
-        case 1: shadows = 1024; ssao = true; ssr = false; volumetrics = true; taa = true; bloom = true; dof = false; motionBlur = true; chroma = false; grain = true; fxaa = true; particles = true; volRes = 2; renderScale = 0.85f; break;
-        case 2: shadows = 2048; ssao = true; ssr = true; volumetrics = true; taa = true; bloom = true; dof = true; motionBlur = true; chroma = true; grain = true; fxaa = true; particles = true; volRes = 1; renderScale = 1.0f; break;
-        default: shadows = 2048; ssao = true; ssr = true; volumetrics = true; taa = true; bloom = true; dof = true; motionBlur = true; chroma = true; grain = true; fxaa = true; particles = true; volRes = 1; renderScale = 1.0f; break;
+        case 0:  // СЛАБЫЙ ПК: без теней/SSAO/SSR/объёмного тумана/bloom/DoF/MB/CA
+            shadows = 1024; shadowsOn = false; ssao = false; ssr = false; volumetrics = false;
+            taa = true; bloom = true; dof = false; motionBlur = false; chroma = false;
+            grain = true; fxaa = true; particles = true;
+            particlePool = 8192; renderScale = 0.6f; renderScaleCap = 0.8f; break;
+        case 1:  // СРЕДНЕЕ: тени 1024, SSAO, без SSR/DoF/CA
+            shadows = 1024; shadowsOn = true; ssao = true; ssr = false; volumetrics = true;
+            taa = true; bloom = true; dof = false; motionBlur = true; chroma = false;
+            grain = true; fxaa = true; particles = true;
+            particlePool = 16384; renderScale = 0.8f; renderScaleCap = 0.9f; break;
+        case 2:  // ВЫСОКОЕ
+            shadows = 2048; shadowsOn = true; ssao = true; ssr = true; volumetrics = true;
+            taa = true; bloom = true; dof = true; motionBlur = true; chroma = true;
+            grain = true; fxaa = true; particles = true;
+            particlePool = 32768; renderScale = 0.9f; renderScaleCap = 1.0f; break;
+        default: // УЛЬТРА
+            shadows = 2048; shadowsOn = true; ssao = true; ssr = true; volumetrics = true;
+            taa = true; bloom = true; dof = true; motionBlur = true; chroma = true;
+            grain = true; fxaa = true; particles = true;
+            particlePool = 32768; renderScale = 1.0f; renderScaleCap = 1.0f; break;
     }
 }
 
@@ -20,6 +36,16 @@ bool Renderer::init(int w, int h, bool headless) {
     vk = &g_vk;
     w_ = w; h_ = h; headless_ = headless;
     if (!g_vk.init("BODYCAM ULTRA", g_mainHwnd, w, h, headless)) return false;
+    // автовыбор профиля по GPU (settings.autoQuality=1): встроенная графика -> СЛАБЫЙ ПК
+    if (autoQuality) {
+        const char* n = g_vk.gpuName();
+        bool weak = strstr(n, "Intel") || strstr(n, "Radeon(TM)") || strstr(n, "Radeon(R)") ||
+                    strstr(n, "Radeon Graphics") || strstr(n, "UHD Graphics") || strstr(n, "Iris") ||
+                    strstr(n, "llvmpipe") || strstr(n, "lavapipe") || strstr(n, "SwiftShader");
+        quality_.applyProfile(weak ? 0 : 3);
+        LOGI(weak ? "Встроенный/слабый GPU (%s) — профиль СЛАБЫЙ ПК" : "Дискретный GPU (%s) — профиль УЛЬТРА", n);
+        autoQuality = false;   // выбор сделан один раз за запуск
+    }
     // большие буферы
     instBuf_ = vk->createBuffer(MAX_INSTANCES * sizeof(GPUInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     matBuf_ = vk->createBuffer(MAX_MATERIALS * sizeof(GPUMaterial), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);

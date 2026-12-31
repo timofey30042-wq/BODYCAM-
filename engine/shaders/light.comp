@@ -9,6 +9,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 float shadowSample(vec3 wpos) {
+    if (uFrame.cam.misc.x < 0.5) return 1.0;   // профиль без теней (СЛАБЫЙ ПК)
     float dist = length(wpos - uFrame.cam.cameraPos.xyz);
     int cascade = 3;
     for (int i = 0; i < 4; i++) { if (dist < uFrame.cam.cascadeDepths[i]) { cascade = i; break; } }

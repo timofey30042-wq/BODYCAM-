@@ -68,13 +68,16 @@ struct CameraParams {
 };
 
 struct QualitySettings {
-    int shadows = 2048;
+    int shadows = 2048;       // размер теневой карты (применяется после перезапуска)
+    bool shadowsOn = true;    // теневой проход целиком (СЛАБЫЙ ПК — без теней)
     bool ssao = true, ssr = true, volumetrics = true, taa = true, bloom = true;
     bool dof = true, motionBlur = true, chroma = true, grain = true, fxaa = true;
     bool particles = true;
     int volRes = 1;           // 1 = полное, 2 = половина (композит)
     float renderScale = 1.0f;
-    int profile = 3;          // 0 LOW, 1 MED, 2 HIGH, 3 ULTRA
+    float renderScaleCap = 1.0f;   // верхний предел динамического разрешения
+    int particlePool = 32768;      // активный пул частиц
+    int profile = 3;          // 0 СЛАБЫЙ ПК, 1 СРЕДНЕЕ, 2 ВЫСОКОЕ, 3 УЛЬТРА
     void applyProfile(int p);
 };
 
@@ -114,6 +117,9 @@ public:
     void uiText(float x, float y, const std::string& text, float size, Vec4 color, const std::string& font = "ui");
     Vec2 measureText(const std::string& text, float size, const std::string& font = "ui");
     void endFrame(bool renderUI = true);
+    void setPerfDt(float dt) { perfDt_ = dt; }   // dt кадра для динамического разрешения
+    bool dynamicRes = true;
+    bool autoQuality = false;   // один раз за запуск: выбрать профиль по имени GPU
 
     // хедлесс-вывод
     bool grabFrame(std::vector<uint8_t>& rgba);   // читает SI_OUT
@@ -181,6 +187,8 @@ private:
     VkImageRef envCube2_ = {};
     bool needShadowBake_ = true;
     float exposureCur_ = 1.0f;
+    float perfDt_ = 0, perfAcc_ = 0;
+    int perfFrames_ = 0;
     std::vector<float> skinData_;
     std::vector<uint8_t> voxelData_;
     std::vector<float> irrData_;
