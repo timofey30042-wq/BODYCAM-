@@ -88,11 +88,11 @@ bool VkContext::createInstance(const char* appName, bool headless) {
     VkInstanceCreateInfo ci{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ci.pApplicationInfo = &ai;
     ci.enabledExtensionCount = (uint32_t)want.size(); ci.ppEnabledExtensionNames = want.data();
     ci.enabledLayerCount = 0; ci.ppEnabledLayerNames = nullptr;
-    LOGI("vkCreateInstance: расширений=%u, api=1.1", (uint32_t)want.size());
+    { std::string w; for (const char* x : want) w += std::string(x) + " "; LOGI("vkCreateInstance: exts=%u [%s]", (uint32_t)want.size(), w.c_str()); }
     VkResult ir = vkCreateInstance(&ci, nullptr, &inst_);
     if (ir != VK_SUCCESS) {
         // совсем старый лоадер без props2 — повтор с минимальным набором (только поверхность)
-        LOGE("vkCreateInstance: %d — повтор с минимальным набором", (int)ir);
+        LOGE("vkCreateInstance: %d — retry with minimal set", (int)ir);
         want.clear();
         if (!headless) {
             if (hasExt(VK_KHR_SURFACE_EXTENSION_NAME)) want.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
@@ -110,11 +110,32 @@ bool VkContext::createInstance(const char* appName, bool headless) {
     GETINST(vkGetPhysicalDeviceSurfaceSupportKHR) GETINST(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) GETINST(vkGetPhysicalDeviceSurfaceFormatsKHR)
     GETINST(vkGetPhysicalDeviceSurfacePresentModesKHR) GETINST(vkDestroySurfaceKHR)
     GETINST(vkCreateSwapchainKHR) GETINST(vkDestroySwapchainKHR) GETINST(vkGetSwapchainImagesKHR) GETINST(vkAcquireNextImageKHR) GETINST(vkQueuePresentKHR)
-    if (!headless) {
 #if defined(_WIN32)
-
-#endif
+    if (!headless) {
+        // если лоадер почему-то не отдал функцию поверхности при включённом расширении —
+        // пересоздаём instance со ВСЕМИ перечисленными расширениями и проверяем снова
+        if (!g_vkGetInstanceProcAddr(inst_, "vkCreateWin32SurfaceEXT")) {
+            LOGE("loader returned NULL for vkCreateWin32SurfaceEXT despite enabled ext — recreating instance with ALL exts");
+            vkDestroyInstance(inst_, nullptr); inst_ = VK_NULL_HANDLE;
+            want.clear();
+            for (auto& e : exts) want.push_back(e.extensionName);
+            { std::sort(want.begin(), want.end()); want.erase(std::unique(want.begin(), want.end()), want.end()); }
+            ci.enabledExtensionCount = (uint32_t)want.size(); ci.ppEnabledExtensionNames = want.data();
+            VKFATAL(vkCreateInstance(&ci, nullptr, &inst_));
+            GETINST(vkCreateInstance) GETINST(vkEnumerateInstanceExtensionProperties) GETINST(vkDestroyInstance) GETINST(vkEnumeratePhysicalDevices)
+            GETINST(vkGetPhysicalDeviceProperties) GETINST(vkGetPhysicalDeviceFeatures2) GETINST(vkGetPhysicalDeviceMemoryProperties)
+            GETINST(vkGetPhysicalDeviceQueueFamilyProperties) GETINST(vkCreateDevice) GETINST(vkEnumerateDeviceExtensionProperties)
+            GETINST(vkGetPhysicalDeviceSurfaceSupportKHR) GETINST(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) GETINST(vkGetPhysicalDeviceSurfaceFormatsKHR)
+            GETINST(vkGetPhysicalDeviceSurfacePresentModesKHR) GETINST(vkDestroySurfaceKHR)
+            GETINST(vkCreateSwapchainKHR) GETINST(vkDestroySwapchainKHR) GETINST(vkGetSwapchainImagesKHR) GETINST(vkAcquireNextImageKHR) GETINST(vkQueuePresentKHR)
+            LOGI("instance recreated with %u exts", (uint32_t)want.size());
+        }
+        void* p1 = (void*)(void(*)(void))g_vkGetInstanceProcAddr(inst_, "vkCreateWin32SurfaceEXT");
+        void* p2 = g_vkLib ? (void*)GetProcAddress((HMODULE)g_vkLib, "vkCreateWin32SurfaceEXT") : nullptr;
+        LOGI("surface proc: GetInstanceProcAddr=%p GetProcAddress=%p", p1, p2);
+        if (!p1 && !p2) { LOGE("surface proc unavailable in both ways — Vulkan loader is broken"); return false; }
     }
+#endif
     return true;
 }
 
