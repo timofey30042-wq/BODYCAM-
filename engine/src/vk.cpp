@@ -36,12 +36,15 @@ VKD(vkCmdWriteTimestamp2) VKD(vkGetBufferDeviceAddress) VKD(vkWaitSemaphores) VK
 VKD(vkGetQueryPoolResults) VKD(vkCmdResetQueryPool) VKD(vkSetDebugUtilsObjectNameEXT) VKD(vkCreateSwapchainKHR) VKD(vkDestroySwapchainKHR)
 VKD(vkGetSwapchainImagesKHR) VKD(vkDeviceWaitIdle) VKD(vkFreeCommandBuffers) VKD(vkCmdSetDepthBiasEnable) VKD(vkCmdSetCullMode) VKD(vkCmdSetDepthTestEnable)
 
+static void* g_vkLib = nullptr;   // хэндл vulkan-1.dll — для запасной загрузки функций
+
 void* loadVulkanLibrary() {
 #if defined(_WIN32)
-    return (void*)LoadLibraryA("vulkan-1.dll");
+    g_vkLib = (void*)LoadLibraryA("vulkan-1.dll");
+    return g_vkLib;
 #else
     const char* names[] = { "libvulkan.so.1", "libvulkan.so", nullptr };
-    for (int i = 0; names[i]; i++) { void* h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL); if (h) return h; }
+    for (int i = 0; names[i]; i++) { void* h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL); if (h) { g_vkLib = h; return h; } }
     return nullptr;
 #endif
 }
@@ -60,15 +63,20 @@ bool VkContext::createInstance(const char* appName, bool headless) {
     vkEnumerateInstanceExtensionProperties = (PFN_vkEnumerateInstanceExtensionProperties)g_vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties");
     vkCreateInstance = (PFN_vkCreateInstance)g_vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance");
 
-    uint32_t n = 0; vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
-    std::vector<VkExtensionProperties> exts(n); if (n) vkEnumerateInstanceExtensionProperties(nullptr, &n, exts.data());
-    std::vector<const char*> want = { VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME };
-    if (!headless) want.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+    uint32_t n = 0; VkResult er = vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> exts;
+    if (er == VK_SUCCESS && n) { exts.resize(n); vkEnumerateInstanceExtensionProperties(nullptr, &n, exts.data()); }
+    { std::string lst; for (auto& e : exts) lst += std::string(e.extensionName) + " "; LOGI("instance extensions (%u): %s", (uint32_t)exts.size(), lst.c_str()); }
+    auto hasExt = [&exts](const char* nm) { for (auto& e : exts) if (!strcmp(e.extensionName, nm)) return true; return false; };
+    const char* platformSurf =
 #if defined(_WIN32)
-    if (!headless) want.push_back("VK_KHR_win32_surface");
+        "VK_KHR_win32_surface";
 #else
-    if (!headless) want.push_back("VK_KHR_xlib_surface");
+        "VK_KHR_xlib_surface";
 #endif
+    std::vector<const char*> want;
+    if (hasExt(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) want.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    if (!headless) { want.push_back(VK_KHR_SURFACE_EXTENSION_NAME); want.push_back(platformSurf); }   // всегда — без них нет окна
     for (auto& e : exts) if (strstr(e.extensionName, "debug")) want.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     { std::sort(want.begin(), want.end()); want.erase(std::unique(want.begin(), want.end()), want.end()); }
     std::vector<const char*> layers;
@@ -78,7 +86,21 @@ bool VkContext::createInstance(const char* appName, bool headless) {
     VkInstanceCreateInfo ci{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ci.pApplicationInfo = &ai;
     ci.enabledExtensionCount = (uint32_t)want.size(); ci.ppEnabledExtensionNames = want.data();
     ci.enabledLayerCount = (uint32_t)layers.size(); ci.ppEnabledLayerNames = layers.data();
-    VKFATAL(vkCreateInstance(&ci, nullptr, &inst_));
+    VkResult ir = vkCreateInstance(&ci, nullptr, &inst_);
+    if (ir != VK_SUCCESS) {
+        // возможно, лоадер не знал какое-то из расширений — повторяем только с тем, что он сам перечислил
+        LOGE("vkCreateInstance: %d — повтор с перечисленными расширениями", (int)ir);
+        want.clear();
+        if (hasExt(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) want.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        if (!headless) {
+            if (hasExt(VK_KHR_SURFACE_EXTENSION_NAME)) want.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+            if (hasExt(platformSurf)) want.push_back(platformSurf);
+        }
+        for (auto& e : exts) if (strstr(e.extensionName, "debug")) want.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        { std::sort(want.begin(), want.end()); want.erase(std::unique(want.begin(), want.end()), want.end()); }
+        ci.enabledExtensionCount = (uint32_t)want.size(); ci.ppEnabledExtensionNames = want.data();
+        VKFATAL(vkCreateInstance(&ci, nullptr, &inst_));
+    }
     LOGI("createInstance: загрузка функций");
 #define GETINST(fn) fn = (PFN_##fn)g_vkGetInstanceProcAddr(inst_, #fn);
     GETINST(vkCreateInstance) GETINST(vkEnumerateInstanceExtensionProperties) GETINST(vkDestroyInstance) GETINST(vkEnumeratePhysicalDevices)
@@ -626,8 +648,16 @@ bool VkContext::init(const char* appName, void* hwnd, int w, int h, bool headles
     if (!headless) {
         // surface нужен ДО pickDevice: без него не проверить поддержку презентации
 #if defined(_WIN32)
-        static PFN_vkCreateWin32SurfaceEXT_t pCreateSurface = (PFN_vkCreateWin32SurfaceEXT_t)g_vkGetInstanceProcAddr(inst_, "vkCreateWin32SurfaceEXT");
-        if (!pCreateSurface) { LOGE("init: vkCreateWin32SurfaceEXT не загружен"); return false; }
+        PFN_vkCreateWin32SurfaceEXT_t pCreateSurface = (PFN_vkCreateWin32SurfaceEXT_t)g_vkGetInstanceProcAddr(inst_, "vkCreateWin32SurfaceEXT");
+        if (!pCreateSurface && g_vkLib) pCreateSurface = (PFN_vkCreateWin32SurfaceEXT_t)(void(*)(void))GetProcAddress((HMODULE)g_vkLib, "vkCreateWin32SurfaceEXT");
+        if (!pCreateSurface) {
+            std::string en;
+            uint32_t ec = 0; vkEnumerateInstanceExtensionProperties(nullptr, &ec, nullptr);
+            std::vector<VkExtensionProperties> ev(ec); if (ec) vkEnumerateInstanceExtensionProperties(nullptr, &ec, ev.data());
+            for (auto& e : ev) en += std::string(e.extensionName) + " ";
+            LOGE("init: vkCreateWin32SurfaceEXT не загружен (instance extensions: %s)", en.c_str());
+            return false;
+        }
         VkWin32SurfaceCreateInfoKHR sc{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
         sc.hinstance = GetModuleHandleA(nullptr); sc.hwnd = (HWND)hwnd_;
         VkResult sr = pCreateSurface(inst_, &sc, nullptr, &surface_);
